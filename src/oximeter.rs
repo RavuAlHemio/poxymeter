@@ -542,6 +542,11 @@ impl CommandQueue {
         }
     }
 
+    /// No complete commands or partial data from a previous report.
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty() && self.holder.is_empty()
+    }
+
     /// Attempts to dequeue and return a command.
     pub fn dequeue_command(&mut self) -> Option<Vec<u8>> {
         self.queue.pop_front()

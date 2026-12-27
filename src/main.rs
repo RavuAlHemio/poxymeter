@@ -547,6 +547,17 @@ fn handle_set_device_id(oxdev: &HidDevice, mut queue: &mut CommandQueue, device_
 }
 
 
+fn request_greeting(mut exchange: impl FnMut(&mut CommandQueue)) -> CommandQueue {
+    let mut queue = CommandQueue::new();
+    exchange(&mut queue);
+    // Some devices return only padding on the first exchange. Never send
+    // another greeting over a partial reply or discard a queued command.
+    if queue.is_empty() {
+        exchange(&mut queue);
+    }
+    queue
+}
+
 fn main() {
     env_logger::init();
 
@@ -558,14 +569,12 @@ fn main() {
     let oxdev = hidapi.open(opts.usb_vendor, opts.usb_product)
         .expect("failed to open oximeter device");
 
-    // write init string
-    send_to_oximeter(&oxdev, INIT_BYTESTRING)
-        .expect("failed to send init string to oximeter");
-
-    // read response
-    let mut queue = CommandQueue::new();
-    receive_from_oximeter(&oxdev, &mut queue)
-        .expect("failed to obtain init response from oximeter");
+    let mut queue = request_greeting(|queue| {
+        send_to_oximeter(&oxdev, INIT_BYTESTRING)
+            .expect("failed to send init string to oximeter");
+        receive_from_oximeter(&oxdev, queue)
+            .expect("failed to obtain init response from oximeter");
+    });
     let init_expected = Some(vec![0xf0, 0x70]);
     let init_response = queue.dequeue_command();
     if init_response != init_expected {
@@ -577,4 +586,42 @@ fn main() {
         Subcommand::ReadFile(read_file) => handle_read_file(&oxdev, &mut queue, read_file.file_index),
         Subcommand::SetDeviceId(u) => handle_set_device_id(&oxdev, &mut queue, &u.device_id),
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn greet(reports: &[&[u8]]) -> CommandQueue {
+        let mut reports = reports.iter();
+        let queue = request_greeting(|queue| {
+            queue.add_from_buffer(reports.next().expect("unexpected greeting retry"));
+        });
+        assert!(reports.next().is_none(), "missing greeting retry");
+        queue
+    }
+
+    #[test]
+    fn retries_an_empty_first_report() {
+        let mut queue = greet(&[&[0; 64], &[0xf0, 0x70]]);
+        assert_eq!(queue.dequeue_command(), Some(vec![0xf0, 0x70]));
+    }
+
+    #[test]
+    fn stops_after_one_retry() {
+        assert_eq!(greet(&[&[], &[]]).dequeue_command(), None);
+    }
+
+    #[test]
+    fn preserves_the_first_reply_and_following_commands() {
+        let mut queue = greet(&[&[0xf0, 0x70, 0xf0, 0x70]]);
+        assert_eq!(queue.dequeue_command(), Some(vec![0xf0, 0x70]));
+        assert_eq!(queue.dequeue_command(), Some(vec![0xf0, 0x70]));
+    }
+
+    #[test]
+    fn does_not_retry_unexpected_or_incomplete_data() {
+        assert_eq!(greet(&[&[0x80, 0]]).dequeue_command(), Some(vec![0x80, 0]));
+        assert_eq!(greet(&[&[0xf0]]).dequeue_command(), None);
+    }
 }
