@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 
-use hidapi::{HidDevice, HidResult};
+use hidapi::{HidDevice, HidError, HidResult};
 use log::{debug, log_enabled};
 
 
@@ -372,6 +372,20 @@ pub fn receive_from_oximeter(device: &HidDevice, queue: &mut CommandQueue) -> Hi
     Ok(())
 }
 
+/// Like `receive_from_oximeter`, but returns an error if nothing arrives within the given time.
+pub fn receive_from_oximeter_timeout(device: &HidDevice, queue: &mut CommandQueue, timeout_ms: i32) -> HidResult<()> {
+    let mut incoming_data = vec![0; 64];
+    debug!("reading (timeout {} ms)...", timeout_ms);
+    let bytes_read = device.read_timeout(&mut incoming_data, timeout_ms)?;
+    if bytes_read == 0 {
+        return Err(HidError::HidApiError { message: "no response from oximeter".to_owned() });
+    }
+
+    queue.add_from_buffer(&incoming_data[..bytes_read]);
+
+    Ok(())
+}
+
 /// Returns the index of the first byte in the slice where a new command starts. If no such byte is
 /// found, `None` is returned.
 pub fn index_of_command_start(bytes: &[u8]) -> Option<usize> {
@@ -395,6 +409,8 @@ fn command_expected_length(command: &[u8]) -> Option<usize> {
         CommandCode::ReadOxygenFromManuallyRecordedFileResponse => Some(20),
         CommandCode::ReadPulseFromManuallyRecordedFileResponse => Some(20),
         CommandCode::ReadAutoRecordedFileResponse => Some(30),
+        CommandCode::AdvanceAndShowAutoRecordedFileHeaderResponse => Some(21),
+        CommandCode::ManuallyRecordedFileMetadataResponse => Some(14),
         _ => None,
     }
 }

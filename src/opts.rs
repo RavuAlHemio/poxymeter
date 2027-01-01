@@ -18,8 +18,10 @@ pub(crate) struct Opts {
 
 #[derive(Clap, Debug)]
 pub(crate) enum Subcommand {
+    /// List the recordings stored on the oximeter.
+    ListFiles,
     ReadFile(ReadFileSubcommand),
-    LiveData,
+    LiveData(LiveDataSubcommand),
     SetDeviceId(SetDeviceIdSubcommand),
 }
 
@@ -27,6 +29,18 @@ pub(crate) enum Subcommand {
 #[derive(Clap, Debug)]
 pub(crate) struct ReadFileSubcommand {
     pub file_index: usize,
+}
+
+
+#[derive(Clap, Debug)]
+pub(crate) struct LiveDataSubcommand {
+    /// Print received commands, and why some are ignored, to standard error.
+    #[clap(long)]
+    pub debug: bool,
+
+    /// Do not stream the curve. Try this if no live data arrives.
+    #[clap(long)]
+    pub no_curve: bool,
 }
 
 
