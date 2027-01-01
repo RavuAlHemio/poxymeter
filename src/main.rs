@@ -17,11 +17,20 @@ use crate::oximeter::{
 };
 
 
-fn handle_live(oxdev: &HidDevice, mut queue: &mut CommandQueue) {
+fn handle_live(oxdev: &HidDevice, mut queue: &mut CommandQueue, stream_curve: bool, debug_protocol: bool) {
+    // standard output carries the CSV data, so diagnostics go to standard error
+    let log_protocol = |message: &str| {
+        if debug_protocol {
+            eprintln!("{}", message);
+        }
+    };
+
     // enable data streaming
     let mut enable_streaming = Vec::with_capacity(3);
     enable_streaming.push(CommandCode::LiveDataCommand.into());
-    enable_streaming.push(0x01); // also stream curve (ensures that the values arrive on time)
+    // 0x00: also stream curve (ensures that the values arrive on time)
+    // 0x01: no curve (the Pulox PO-900 sends no live data while the curve is streamed)
+    enable_streaming.push(if stream_curve { 0x00 } else { 0x01 });
     enable_streaming.push(calculate_checksum(&enable_streaming));
     send_to_oximeter(&oxdev, &enable_streaming)
         .expect("failed to enable streaming on oximeter");
@@ -35,30 +44,30 @@ fn handle_live(oxdev: &HidDevice, mut queue: &mut CommandQueue) {
             .expect("failed to receive live data");
 
         while let Some(command) = queue.dequeue_command() {
-            // println!("command: {:?}", command);
+            log_protocol(&format!("command: {:?}", command));
             if !is_checksum_ok(&command) {
                 // ignore it
-                println!("checksum error");
+                log_protocol("checksum error");
                 continue;
             }
             if command.len() < 2 {
                 // too short for our purposes
-                println!("too short");
+                log_protocol("too short");
                 continue;
             }
             if command[0] != CommandCode::LiveDataResponse.into() {
                 // not what we're looking for
-                println!("not live data");
+                log_protocol("not live data");
                 continue;
             }
             if command[1] != 0x01 {
                 // not the current readings
-                println!("not current readings");
+                log_protocol("not current readings");
                 continue;
             }
             if command.len() < 8 {
                 // not the correct length for current readings
-                println!("not correct length");
+                log_protocol("not correct length");
                 continue;
             }
 
@@ -66,7 +75,7 @@ fn handle_live(oxdev: &HidDevice, mut queue: &mut CommandQueue) {
             let timestamp = Local::now();
             let pulse = command[3];
             let spo2 = command[4];
-            println!("{}, {}, {}", timestamp.format("%Y-%m-%d %H:%M:%S"), pulse, spo2);
+            println!("{},{},{}", timestamp.format("%Y-%m-%d %H:%M:%S"), pulse, spo2);
         }
 
         // send a keepalive every 8 messages
@@ -578,7 +587,7 @@ fn main() {
     }
 
     match opts.subcommand {
-        Subcommand::LiveData => handle_live(&oxdev, &mut queue),
+        Subcommand::LiveData(live_data) => handle_live(&oxdev, &mut queue, !live_data.no_curve, live_data.debug),
         Subcommand::ReadFile(read_file) => handle_read_file(&oxdev, &mut queue, read_file.file_index),
         Subcommand::SetDeviceId(u) => handle_set_device_id(&oxdev, &mut queue, &u.device_id),
     };
