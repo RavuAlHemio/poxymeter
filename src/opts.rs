@@ -18,6 +18,8 @@ pub(crate) struct Opts {
 
 #[derive(Clap, Debug)]
 pub(crate) enum Subcommand {
+    /// List the recordings stored on the oximeter.
+    ListFiles,
     ReadFile(ReadFileSubcommand),
     LiveData(LiveDataSubcommand),
     SetDeviceId(SetDeviceIdSubcommand),
